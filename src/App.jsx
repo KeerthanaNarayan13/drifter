@@ -8,6 +8,7 @@ import TravelDetail from "./components/TravelDetail";
 import TravelForm from "./components/TravelForm";
 import UserPopup from "./components/UserPopup";
 import BucketListPanel from "./components/BucketList";
+import AuthPage from "./components/AuthPage";
 
 export default function App() {
   return <ThemeProvider><TravelDiaryApp /></ThemeProvider>;
@@ -27,6 +28,8 @@ function TravelDiaryApp() {
   const [bucketOpen, setBucketOpen] = useState(false);
   const [mapCheckingOff, setMapCheckingOff] = useState(null);
   const [dreamNotif, setDreamNotif] = useState(null);
+  const [user, setUser] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [ready, setReady] = useState(false);
   const [homeBase, setHomeBase] = useState({ city: "London, UK", coords: [-0.1276, 51.5074] });
   const [homeInput, setHomeInput] = useState("");
@@ -35,6 +38,15 @@ function TravelDiaryApp() {
   useEffect(() => {
     loadFonts();
     setTimeout(() => setReady(true), 80);
+    fetch('/api/auth/me', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null)
+      .then(u => { setUser(u); setAuthChecked(true); })
+      .catch(() => setAuthChecked(true));
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    setLoading(true);
     Promise.all([fetchTravels(), fetchBucket(), fetchSetting('homeBase')])
       .then(([trips, bucket, hb]) => {
         setTravels(trips);
@@ -42,7 +54,12 @@ function TravelDiaryApp() {
         if (hb) setHomeBase(hb);
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [user]);
+
+  const handleLogout = () => {
+    fetch('/api/auth/logout', { method: 'POST', credentials: 'include' })
+      .finally(() => { setUser(null); setTravels([]); setBucketList([]); });
+  };
 
   const handleSave = t => {
     const clean = { ...t };
@@ -110,6 +127,9 @@ function TravelDiaryApp() {
     Promise.all([upsertTravel(saved), upsertBucketItem(updatedBucket)]).catch(console.error);
   };
 
+  if (!authChecked) return <div style={{ width: "100vw", height: "100vh", background: BG, display: "flex", alignItems: "center", justifyContent: "center" }}><span style={{ fontSize: 11, fontFamily: MONO, color: DIM, letterSpacing: "3px" }}>LOADING…</span></div>;
+  if (!user) return <AuthPage onLogin={setUser} />;
+
   return (
     <div style={{ width: "100vw", height: "100vh", background: BG, color: WHITE, fontFamily: BODY, display: "flex", flexDirection: "column", overflow: "hidden", opacity: ready ? 1 : 0, transition: "opacity 0.5s ease" }}>
       <style>{`
@@ -150,7 +170,7 @@ function TravelDiaryApp() {
           </button>
           <button onClick={() => setUserOpen(!userOpen)} style={{ width: 32, height: 32, borderRadius: "50%", background: `linear-gradient(135deg, ${NEON_TEAL}25, ${NEON_PURPLE}25)`, border: `1px solid ${NEON_TEAL}25`, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: NEON_TEAL, fontSize: 13, fontFamily: DISPLAY, fontWeight: 600 }}
             onMouseEnter={e => e.target.style.boxShadow = `0 0 14px ${NEON_TEAL}28`}
-            onMouseLeave={e => e.target.style.boxShadow = "none"}>A</button>
+            onMouseLeave={e => e.target.style.boxShadow = "none"}>{(user.name || user.email || "?")[0].toUpperCase()}</button>
         </div>
       </header>
 
@@ -249,7 +269,7 @@ function TravelDiaryApp() {
       )}
 
       {/* POPUPS */}
-      {userOpen && <UserPopup onClose={() => setUserOpen(false)} />}
+      {userOpen && <UserPopup user={user} onClose={() => setUserOpen(false)} onLogout={() => { setUserOpen(false); handleLogout(); }} />}
       {selected && <TravelDetail travel={selected} onClose={() => setSelected(null)} onEdit={handleEdit} onDelete={handleDelete} />}
       {showForm && <TravelForm travel={editTravel} onSave={mapCheckingOff ? handleBucketCheckOffSave : handleSave} onClose={() => { setShowForm(false); setEditTravel(null); setMapCheckingOff(null); }} />}
       {bucketOpen && <BucketListPanel items={bucketList} onUpdate={newItems => {
