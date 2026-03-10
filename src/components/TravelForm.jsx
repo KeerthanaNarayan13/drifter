@@ -1,48 +1,46 @@
-import { useState, useEffect } from "react";
-import { NEON_TEAL, NEON_PURPLE, BG, CARD, BORDER, DIM, WHITE, MONO, DISPLAY } from "../constants/tokens";
+import { useState, useEffect, useRef } from "react";
+import { useTheme } from "../contexts/ThemeContext";
 
 export default function TravelForm({ travel, onSave, onClose }) {
+  const { NEON_TEAL, NEON_PURPLE, BG, CARD, BORDER, DIM, WHITE, MONO, DISPLAY } = useTheme();
   const isEdit = travel && travel.id;
   const hasCoords = travel && travel._clickedCoords;
-  const [form, setForm] = useState(travel || { from: "", to: "", city: "", countryCode: "", startDate: "", endDate: "", notes: "", photos: [] });
+  const [form, setForm] = useState(travel ? { ...travel, photos: (travel.photos || []).map(p => typeof p === "string" ? { src: p, caption: "" } : p) } : { from: "", to: "", city: "", countryCode: "", startDate: "", endDate: "", notes: "", photos: [] });
   const [geoStatus, setGeoStatus] = useState(hasCoords ? "loading" : "idle");
+  const fileInputRef = useRef(null);
   const inp = { width: "100%", padding: "9px 12px", background: BG, border: `1px solid ${BORDER}`, borderRadius: 6, color: WHITE, fontSize: 12, fontFamily: MONO, outline: "none", transition: "border-color 0.2s", boxSizing: "border-box" };
   const lbl = { fontSize: 9, fontFamily: MONO, color: DIM, textTransform: "uppercase", letterSpacing: "2px", marginBottom: 5, display: "block" };
   const foc = e => e.target.style.borderColor = `${NEON_TEAL}55`;
   const blr = e => e.target.style.borderColor = BORDER;
 
-  // Auto-geocode map-click coordinates
+  // Auto-geocode map-click coordinates via Nominatim (OpenStreetMap, no API key needed)
   useEffect(() => {
     if (!hasCoords) return;
     const [lng, lat] = travel._clickedCoords;
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: "claude-sonnet-4-5-20250929",
-            max_tokens: 200,
-            messages: [{
-              role: "user",
-              content: `Given coordinates latitude ${lat.toFixed(4)}, longitude ${lng.toFixed(4)}, respond with ONLY a JSON object (no markdown, no backticks) with these fields: "city", "country", "countryCode" (2-letter ISO), "to" (formatted like "Tokyo, Japan"). Example: {"city":"Paris","country":"France","countryCode":"FR","to":"Paris, France"}`,
-            }],
-          }),
-        });
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=8&accept-language=en`,
+          { headers: { "User-Agent": "drift-travel-diary/1.0" } }
+        );
         if (cancelled) return;
         const data = await res.json();
-        const text = (data.content || []).map(b => b.text || "").join("").trim();
-        const parsed = JSON.parse(text.replace(/```json|```/g, "").trim());
-        if (!cancelled && parsed.city) {
+        const addr = data.address || {};
+        const city = addr.city || addr.state_district || addr.county || addr.state || "";
+        const country = addr.country || "";
+        const countryCode = (addr.country_code || "").toUpperCase();
+        if (!cancelled && city) {
           setForm(prev => ({
             ...prev,
-            city: parsed.city || prev.city,
-            countryCode: (parsed.countryCode || "").toUpperCase() || prev.countryCode,
-            to: parsed.to || prev.to,
-            country: parsed.country || prev.country,
+            city,
+            countryCode,
+            to: `${city}, ${country}`,
+            country,
           }));
           setGeoStatus("done");
+        } else if (!cancelled) {
+          setGeoStatus("error");
         }
       } catch {
         if (!cancelled) setGeoStatus("error");
@@ -92,6 +90,47 @@ export default function TravelForm({ travel, onSave, onClose }) {
               <div style={{ flex: 1 }}><label style={lbl}>End</label><input type="date" style={{ ...inp, colorScheme: "dark" }} value={form.endDate} onChange={e => setForm({ ...form, endDate: e.target.value })} onFocus={foc} onBlur={blr} /></div>
             </div>
             <div><label style={lbl}>Notes</label><textarea style={{ ...inp, minHeight: 72, resize: "vertical" }} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} placeholder="Your travel memories..." onFocus={foc} onBlur={blr} /></div>
+
+            {/* Photos */}
+            <div>
+              <label style={lbl}>Photos</label>
+              <input ref={fileInputRef} type="file" accept="image/*" multiple style={{ display: "none" }} onChange={e => {
+                const files = Array.from(e.target.files);
+                files.forEach(file => {
+                  const reader = new FileReader();
+                  reader.onload = ev => setForm(prev => ({ ...prev, photos: [...(prev.photos || []), { src: ev.target.result, caption: "" }] }));
+                  reader.readAsDataURL(file);
+                });
+                e.target.value = "";
+              }} />
+              {(form.photos || []).length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 6 }}>
+                  {(form.photos || []).map((photo, i) => (
+                    <div key={i} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <div style={{ position: "relative", width: 52, height: 52, flexShrink: 0, borderRadius: 6, overflow: "hidden", border: `1px solid ${BORDER}` }}>
+                        <img src={photo.src} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                        <button onClick={() => setForm(prev => ({ ...prev, photos: prev.photos.filter((_, j) => j !== i) }))}
+                          style={{ position: "absolute", top: 2, right: 2, width: 16, height: 16, background: "rgba(0,0,0,0.7)", border: "none", borderRadius: "50%", color: "#fff", fontSize: 9, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}>×</button>
+                      </div>
+                      <input
+                        style={{ ...inp, flex: 1, fontSize: 11, padding: "7px 10px" }}
+                        placeholder="Add a caption…"
+                        value={photo.caption}
+                        onChange={e => setForm(prev => ({ ...prev, photos: prev.photos.map((p, j) => j === i ? { ...p, caption: e.target.value } : p) }))}
+                        onFocus={foc} onBlur={blr}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button onClick={() => fileInputRef.current.click()}
+                style={{ width: "100%", padding: "10px 0", background: `${NEON_TEAL}06`, border: `1px dashed ${NEON_TEAL}30`, borderRadius: 6, color: DIM, fontSize: 11, fontFamily: MONO, cursor: "pointer", letterSpacing: "2px", transition: "all 0.2s" }}
+                onMouseEnter={e => { e.currentTarget.style.borderColor = `${NEON_TEAL}60`; e.currentTarget.style.color = NEON_TEAL; }}
+                onMouseLeave={e => { e.currentTarget.style.borderColor = `${NEON_TEAL}30`; e.currentTarget.style.color = DIM; }}>
+                + ADD PHOTOS
+              </button>
+            </div>
+
             <button onClick={() => onSave({ ...form, id: form.id || Date.now(), photos: form.photos || [] })} style={{ width: "100%", padding: "11px 0", background: `linear-gradient(135deg, ${NEON_TEAL}15, ${NEON_PURPLE}15)`, border: `1px solid ${NEON_TEAL}35`, borderRadius: 8, color: NEON_TEAL, fontSize: 12, fontFamily: MONO, fontWeight: 500, cursor: "pointer", letterSpacing: "2px", transition: "all 0.2s" }}
               onMouseEnter={e => { e.target.style.boxShadow = `0 0 20px ${NEON_TEAL}25`; e.target.style.borderColor = NEON_TEAL; }}
               onMouseLeave={e => { e.target.style.boxShadow = "none"; e.target.style.borderColor = `${NEON_TEAL}35`; }}>{isEdit ? "SAVE CHANGES" : "ADD TRIP"}</button>

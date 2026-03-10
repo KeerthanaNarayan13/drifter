@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import * as d3 from "d3";
-import { NEON_TEAL, NEON_PURPLE, BG, CARD, BORDER, DIM, MONO, DISPLAY, WHITE } from "../constants/tokens";
 import { LONDON, getTripCoords } from "../constants/data";
 import { fmtShort } from "../utils/dates";
+import { useTheme } from "../contexts/ThemeContext";
 
 function decodeTopo(topology, objectName) {
   const tf = topology.transform;
@@ -35,7 +35,10 @@ function decodeTopo(topology, objectName) {
   return { type: "FeatureCollection", features };
 }
 
-export default function WorldMap({ travels, onMarkerClick, bucketList = [], onMapClick }) {
+export default function WorldMap({ travels, onMarkerClick, bucketList = [], onMapClick, onBucketClick, homeBase }) {
+  const theme = useTheme();
+  const { NEON_TEAL, NEON_PURPLE, BG, CARD, DIM, WHITE, MONO, DISPLAY } = theme;
+
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
   const tooltipRef = useRef(null);
@@ -50,12 +53,16 @@ export default function WorldMap({ travels, onMarkerClick, bucketList = [], onMa
   const sizeRef = useRef({ w: 0, h: 0 });
   const travelsRef = useRef(travels);
   const bucketRef = useRef(bucketList);
+  const homeBaseRef = useRef(homeBase);
   const onMarkerClickRef = useRef(onMarkerClick);
   const onMapClickRef = useRef(onMapClick);
+  const onBucketClickRef = useRef(onBucketClick);
   travelsRef.current = travels;
   bucketRef.current = bucketList;
+  homeBaseRef.current = homeBase;
   onMarkerClickRef.current = onMarkerClick;
   onMapClickRef.current = onMapClick;
+  onBucketClickRef.current = onBucketClick;
 
   useEffect(() => {
     fetch("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json")
@@ -74,17 +81,43 @@ export default function WorldMap({ travels, onMarkerClick, bucketList = [], onMa
     const t = transformRef.current;
     const mx = (screenX - rect.left - t.x) / t.k;
     const my = (screenY - rect.top - t.y) / t.k;
-    let best = null, bestD = Infinity;
+    const hitR = 14 / t.k;
+    let best = null, bestD = Infinity, bestType = null;
+    // Pending bucket items have highest priority — so a dream dest always opens the form
+    // even if a travel pin exists at the same location
+    bucketRef.current.forEach(b => {
+      if (!b.coords || b.done) return;
+      const pt = projectionRef.current(b.coords);
+      if (!pt) return;
+      const d = Math.hypot(pt[0] - mx, pt[1] - my);
+      if (d < hitR && d < bestD) { bestD = d; best = b; bestType = "bucket"; }
+    });
+    // Travel markers
     travelsRef.current.forEach(tr => {
       const dest = getTripCoords(tr);
       if (!dest) return;
       const pt = projectionRef.current(dest);
       if (!pt) return;
       const d = Math.hypot(pt[0] - mx, pt[1] - my);
-      const hitR = Math.max(12, 20 / t.k);
-      if (d < hitR && d < bestD) { bestD = d; best = tr; }
+      if (d < hitR && d < bestD) { bestD = d; best = tr; bestType = "travel"; }
     });
-    return best;
+    // Done bucket items have lowest priority (travel pin wins at same location)
+    bucketRef.current.forEach(b => {
+      if (!b.coords || !b.done) return;
+      const pt = projectionRef.current(b.coords);
+      if (!pt) return;
+      const d = Math.hypot(pt[0] - mx, pt[1] - my);
+      if (d < hitR && d < bestD) { bestD = d; best = b; bestType = "bucket"; }
+    });
+    // Home base marker (lowest priority)
+    if (homeBaseRef.current?.coords) {
+      const pt = projectionRef.current(homeBaseRef.current.coords);
+      if (pt) {
+        const d = Math.hypot(pt[0] - mx, pt[1] - my);
+        if (d < hitR && d < bestD) { best = homeBaseRef.current; bestType = "home"; }
+      }
+    }
+    return best ? { data: best, type: bestType } : null;
   }, []);
 
   const draw = useCallback(() => {
@@ -162,8 +195,9 @@ export default function WorldMap({ travels, onMarkerClick, bucketList = [], onMa
       ctx.restore();
     }
 
-    // Route lines + London marker
-    const lonPx = projection(LONDON);
+    // Route lines + home base marker
+    const homePt = homeBaseRef.current?.coords ?? LONDON;
+    const lonPx = projection(homePt);
     if (lonPx) {
       travelsRef.current.forEach(tr => {
         const dest = getTripCoords(tr);
@@ -281,7 +315,7 @@ export default function WorldMap({ travels, onMarkerClick, bucketList = [], onMa
     });
 
     ctx.restore();
-  }, [mapData, travels, bucketList]);
+  }, [mapData, travels, bucketList, theme.isDark, homeBase]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -304,7 +338,7 @@ export default function WorldMap({ travels, onMarkerClick, bucketList = [], onMa
     let zoomStartMouse = null;
 
     const zoomBehavior = d3.zoom()
-      .scaleExtent([1, 12])
+      .scaleExtent([1, 24])
       .filter(event => {
         if (event.type === "wheel") return true;
         if (event.type === "mousedown" || event.type === "touchstart") return true;
@@ -334,7 +368,8 @@ export default function WorldMap({ travels, onMarkerClick, bucketList = [], onMa
           const hit = getHit(se.clientX, se.clientY);
           if (hit) {
             setTooltip(null);
-            onMarkerClickRef.current(hit);
+            if (hit.type === "travel") onMarkerClickRef.current(hit.data);
+            else if (hit.type === "bucket" && !hit.data.done && onBucketClickRef.current) onBucketClickRef.current(hit.data);
           } else if (projectionRef.current && onMapClickRef.current) {
             const rect = container.getBoundingClientRect();
             const px = (se.clientX - rect.left - t.x) / t.k;
@@ -357,7 +392,7 @@ export default function WorldMap({ travels, onMarkerClick, bucketList = [], onMa
       const hit = getHit(e.clientX, e.clientY);
       if (hit) {
         const rect = container.getBoundingClientRect();
-        setTooltip({ x: e.clientX - rect.left, y: e.clientY - rect.top, travel: hit });
+        setTooltip({ x: e.clientX - rect.left, y: e.clientY - rect.top, type: hit.type, data: hit.data });
         canvas.style.cursor = "pointer";
       } else {
         setTooltip(null);
@@ -393,23 +428,34 @@ export default function WorldMap({ travels, onMarkerClick, bucketList = [], onMa
         <div ref={tooltipRef} style={{
           position: "absolute", left: tooltip.x, top: tooltip.y - 72,
           transform: "translateX(-50%)", pointerEvents: "none", zIndex: 30,
-          background: `${CARD}f5`, border: `1px solid ${NEON_PURPLE}45`,
+          background: `${CARD}f5`, border: `1px solid ${tooltip.type === "home" || tooltip.type === "bucket" ? NEON_TEAL : NEON_PURPLE}45`,
           borderRadius: 8, padding: "8px 14px", backdropFilter: "blur(14px)",
-          boxShadow: `0 0 20px ${NEON_PURPLE}20, 0 6px 24px rgba(0,0,0,0.6)`,
+          boxShadow: `0 0 20px ${tooltip.type === "home" || tooltip.type === "bucket" ? NEON_TEAL : NEON_PURPLE}20, 0 6px 24px rgba(0,0,0,0.6)`,
           whiteSpace: "nowrap",
         }}>
-          <div style={{ fontSize: 12, fontFamily: DISPLAY, fontWeight: 600, color: WHITE, lineHeight: 1.2 }}>
-            {tooltip.travel.city}, {tooltip.travel.country}
-          </div>
-          <div style={{ fontSize: 9, fontFamily: MONO, color: NEON_PURPLE, marginTop: 3, letterSpacing: "0.5px" }}>
-            {fmtShort(tooltip.travel.startDate)} – {fmtShort(tooltip.travel.endDate)}
-          </div>
+          {tooltip.type === "home" ? (
+            <>
+              <div style={{ fontSize: 9, fontFamily: MONO, color: NEON_TEAL, letterSpacing: "2.5px", marginBottom: 3 }}>HOME</div>
+              <div style={{ fontSize: 12, fontFamily: DISPLAY, fontWeight: 600, color: WHITE, lineHeight: 1.2 }}>{tooltip.data.city}</div>
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: 12, fontFamily: DISPLAY, fontWeight: 600, color: WHITE, lineHeight: 1.2 }}>
+                {tooltip.data.city}, {tooltip.data.country}
+              </div>
+              <div style={{ fontSize: 9, fontFamily: MONO, color: tooltip.type === "bucket" ? NEON_TEAL : NEON_PURPLE, marginTop: 3, letterSpacing: "0.5px" }}>
+                {tooltip.type === "bucket"
+                  ? (tooltip.data.done ? `✓ visited ${fmtShort(tooltip.data.doneDate)}` : "dream destination")
+                  : `${fmtShort(tooltip.data.startDate)} – ${fmtShort(tooltip.data.endDate)}`}
+              </div>
+            </>
+          )}
           <div style={{
             position: "absolute", bottom: -5, left: "50%",
             transform: "translateX(-50%) rotate(45deg)",
             width: 8, height: 8, background: `${CARD}f5`,
-            borderRight: `1px solid ${NEON_PURPLE}45`,
-            borderBottom: `1px solid ${NEON_PURPLE}45`,
+            borderRight: `1px solid ${tooltip.type === "home" || tooltip.type === "bucket" ? NEON_TEAL : NEON_PURPLE}45`,
+            borderBottom: `1px solid ${tooltip.type === "home" || tooltip.type === "bucket" ? NEON_TEAL : NEON_PURPLE}45`,
           }} />
         </div>
       )}

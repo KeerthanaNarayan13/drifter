@@ -1,6 +1,7 @@
-import { NEON_TEAL, CARD, BORDER, DIM, LIGHT, RED, MONO } from "../constants/tokens";
+import { useTheme } from "../contexts/ThemeContext";
 
 export default function UserPopup({ onClose }) {
+  const { NEON_TEAL, CARD, BORDER, DIM, LIGHT, RED, MONO } = useTheme();
   return (
     <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 90 }}>
       <div onClick={e => e.stopPropagation()} style={{ position: "absolute", top: 54, right: 14, width: 180, background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10, padding: 5, boxShadow: "0 16px 50px rgba(0,0,0,0.8)", animation: "slideUp 0.15s ease" }}>

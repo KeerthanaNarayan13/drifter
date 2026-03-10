@@ -1,25 +1,38 @@
 import { useState } from "react";
-import { NEON_TEAL, NEON_PURPLE, BG, CARD, BORDER, DIM, MID, LIGHT, WHITE, RED, MONO, DISPLAY, BODY } from "../constants/tokens";
+import { useTheme } from "../contexts/ThemeContext";
 import { fmtShort } from "../utils/dates";
+import TravelForm from "./TravelForm";
 
 const PRIORITY_LABELS = { 1: "MUST", 2: "WANT", 3: "DREAM" };
-const PRIORITY_COLORS = { 1: "#ff3366", 2: "#ffaa00", 3: NEON_TEAL };
 
 // ════════════════════ BUCKET LIST PANEL ════════════════════
-export default function BucketListPanel({ items, onUpdate, onClose }) {
+export default function BucketListPanel({ items, onUpdate, onClose, onAddTravel }) {
+  const { NEON_TEAL, NEON_PURPLE, BG, CARD, BORDER, DIM, MID, LIGHT, WHITE, RED, MONO, DISPLAY, BODY } = useTheme();
+  const PRIORITY_COLORS = { 1: "#ff3366", 2: "#ffaa00", 3: NEON_TEAL };
   const [showAdd, setShowAdd] = useState(false);
   const [editItem, setEditItem] = useState(null);
   const [burnId, setBurnId] = useState(null);
+  const [checkingOff, setCheckingOff] = useState(null);
 
   const pending = items.filter(i => !i.done).sort((a, b) => a.priority - b.priority || (a.targetYear || 9999) - (b.targetYear || 9999));
   const completed = items.filter(i => i.done);
 
   const handleCheckOff = item => {
-    setBurnId(item.id);
+    setCheckingOff(item);
+  };
+
+  const handleCheckOffSave = t => {
+    const clean = { ...t };
+    delete clean._clickedCoords;
+    const travel = { ...clean, id: clean.id || Date.now(), photos: clean.photos || [], coords: checkingOff.coords || null };
+    if (onAddTravel) onAddTravel(travel);
+    const doneDate = clean.endDate || new Date().toISOString().slice(0, 10);
+    setBurnId(checkingOff.id);
     setTimeout(() => {
-      onUpdate(items.map(i => i.id === item.id ? { ...i, done: true, doneDate: new Date().toISOString().slice(0, 10) } : i));
+      onUpdate(items.map(i => i.id === checkingOff.id ? { ...i, done: true, doneDate } : i));
       setBurnId(null);
     }, 1200);
+    setCheckingOff(null);
   };
 
   const handleUncheck = item => {
@@ -30,11 +43,24 @@ export default function BucketListPanel({ items, onUpdate, onClose }) {
     onUpdate(items.filter(i => i.id !== id));
   };
 
-  const handleSave = item => {
+  const handleSave = async item => {
+    let coords = item.coords || null;
+    if (!coords && item.city) {
+      try {
+        const q = encodeURIComponent(`${item.city}${item.country ? ", " + item.country : ""}`);
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&q=${q}&limit=1`,
+          { headers: { "User-Agent": "drift-travel-diary/1.0" } }
+        );
+        const data = await res.json();
+        if (data[0]) coords = [parseFloat(data[0].lon), parseFloat(data[0].lat)];
+      } catch {}
+    }
+    const withCoords = { ...item, coords };
     if (editItem) {
-      onUpdate(items.map(i => i.id === item.id ? item : i));
+      onUpdate(items.map(i => i.id === withCoords.id ? withCoords : i));
     } else {
-      onUpdate([...items, { ...item, id: "b" + Date.now() }]);
+      onUpdate([...items, { ...withCoords, id: "b" + Date.now() }]);
     }
     setShowAdd(false);
     setEditItem(null);
@@ -224,12 +250,27 @@ export default function BucketListPanel({ items, onUpdate, onClose }) {
           onClose={() => { setShowAdd(false); setEditItem(null); }}
         />
       )}
+      {checkingOff && (
+        <TravelForm
+          travel={{
+            city: checkingOff.city,
+            country: checkingOff.country,
+            to: `${checkingOff.city}, ${checkingOff.country}`,
+            countryCode: checkingOff.countryCode || "",
+            from: "", startDate: "", endDate: "", notes: "", photos: [],
+          }}
+          onSave={handleCheckOffSave}
+          onClose={() => setCheckingOff(null)}
+        />
+      )}
     </>
   );
 }
 
 // ════════════════════ BUCKET ITEM FORM ════════════════════
 function BucketItemForm({ item, onSave, onClose }) {
+  const { NEON_TEAL, NEON_PURPLE, BG, CARD, BORDER, DIM, WHITE, MONO, DISPLAY } = useTheme();
+  const PRIORITY_COLORS = { 1: "#ff3366", 2: "#ffaa00", 3: NEON_TEAL };
   const [form, setForm] = useState(item || { city: "", country: "", coords: null, why: "", targetYear: "", priority: 2, done: false, doneDate: null });
   const inp = { width: "100%", padding: "9px 12px", background: BG, border: `1px solid ${BORDER}`, borderRadius: 6, color: WHITE, fontSize: 12, fontFamily: MONO, outline: "none", transition: "border-color 0.2s", boxSizing: "border-box" };
   const lbl = { fontSize: 9, fontFamily: MONO, color: DIM, textTransform: "uppercase", letterSpacing: "2px", marginBottom: 5, display: "block" };
