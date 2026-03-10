@@ -44,7 +44,8 @@ export default function BucketListPanel({ items, onUpdate, onClose, onAddTravel 
   };
 
   const handleSave = async item => {
-    let coords = item.coords || null;
+    const placeChanged = editItem && (item.city !== editItem.city || item.country !== editItem.country);
+    let coords = placeChanged ? null : (item.coords || null);
     if (!coords && item.city) {
       try {
         const q = encodeURIComponent(`${item.city}${item.country ? ", " + item.country : ""}`);
